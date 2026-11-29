@@ -1,3 +1,27 @@
+
+# Database Isolation: Anomaly Prevention Matrix
+
+| Anomaly | Read Committed | Snapshot Isolation (SI) | Locking on Write Only | 2PL | Actual Serial Execution | SSI |
+|---|---|---|---|---|---|---|
+| Dirty write | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Dirty read | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
+| Read skew | ❌ | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Lost update | ❌ | ✅* | ⚠️ | ✅ | ✅ | ✅ |
+| Write skew | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Phantom read | ❌ | ❌* | ❌ | ⚠️ | ✅ | ✅ |
+
+**Legend:** ✅ Prevents · ❌ Does not prevent · ⚠️ Depends on implementation
+
+## Notes
+
+- **Snapshot Isolation (SI):** Prevents lost updates when the database uses first-committer-wins conflict detection. SI does not necessarily prevent phantom reads; it prevents them only when the conflicting transaction changes data that the current transaction writes.
+- **2PL:** Assumes serializable two-phase locking with appropriate predicate/range locking. Ordinary row-level 2PL may allow phantom reads.
+- **Locking on Write Only:** Assumes exclusive locks are acquired for writes, but reads do not acquire locks. Lost-update prevention depends on the implementation.
+- **SSI:** Provides serializable guarantees and prevents all listed anomalies.
+- **Actual Serial Execution:** Runs transactions one at a time, without interleaving. Serializable execution may allow concurrency while guaranteeing an equivalent serial outcome.
+
+
+
 # Transactions: History, Anomalies & Isolation
 
 > Study notes from *Designing Data-Intensive Applications (DDIA)* Chapter 7—arranged as a single connected story from why concurrency was invented for performance, to how concurrent transactions break data, to how modern databases stop them.
