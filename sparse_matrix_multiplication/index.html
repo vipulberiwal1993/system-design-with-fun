@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>URL Shortener — Collision Analysis</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:       #080c14;
+    --surface:  #0d1422;
+    --surface2: #111a2e;
+    --border:   #1e2d4a;
+    --accent:   #00e5ff;
+    --accent2:  #ff3d6e;
+    --accent3:  #a855f7;
+    --text:     #e2eaf6;
+    --muted:    #5a7299;
+    --green:    #00ffa3;
+    --yellow:   #ffd600;
+    --orange:   #ff9800;
+    --mono: 'Space Mono', monospace;
+    --sans: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  }
+
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; overflow: hidden; }
+
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(0,229,255,0.022) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,0.022) 1px, transparent 1px);
+    background-size: 44px 44px;
+    pointer-events: none; z-index: 0;
+  }
+
+  .app {
+    position: relative; z-index: 1;
+    height: 100vh; display: flex; flex-direction: column;
+    padding: 12px 20px 10px;
+    max-width: 1440px; margin: 0 auto;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 12px; flex-wrap: wrap; }
+
+  .header-left h1 {
+    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+    font-weight: 700;
+    font-size: clamp(20px, 2.2vw, 28px);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    color: #fff;
+    white-space: nowrap;
+  }
+  .header-left h1 span { color: var(--accent); }
+  .header-left p {
+    margin-top: 4px;
+    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  /* ── Alert banner ── */
+  .alert-banner {
+    background: linear-gradient(135deg, rgba(255,61,110,0.12), rgba(168,85,247,0.08));
+    border: 1px solid rgba(255,61,110,0.3);
+    border-radius: 10px;
+    padding: 9px 16px;
+    margin-bottom: 8px;
+    display: flex; align-items: center; gap: 12px;
+    flex-wrap: nowrap;
+  }
+  .alert-icon { font-size: 20px; flex-shrink: 0; }
+  .alert-text { flex: 1; min-width: 0; }
+  .alert-text .alert-headline {
+    font-family: var(--sans); font-weight: 700; font-size: 15px;
+    color: #fff; line-height: 1.3; margin-bottom: 2px;
+  }
+  .alert-text .alert-headline em { color: var(--accent2); font-style: normal; }
+  .alert-text .alert-sub { font-family: var(--sans); font-size: 13px; color: var(--muted); font-weight: 500; }
+  .alert-rate {
+    font-family: var(--sans); font-size: 12px; color: var(--muted);
+    background: rgba(0,0,0,0.3); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 12px; text-align: center; flex-shrink: 0;
+  }
+  .alert-rate strong { display: block; font-size: 20px; color: var(--yellow); font-weight: 700; }
+
+  .glow-line { height: 1px; background: linear-gradient(90deg, transparent, var(--accent), var(--accent3), transparent); margin-bottom: 8px; opacity: 0.35; }
+
+  /* ── Main 3-col ── */
+  .main { display: grid; grid-template-columns: 70px 1fr 290px; gap: 0; flex: 1; align-items: stretch; min-height: 0; }
+
+  /* ── Vertical slider ── */
+  .v-col { display: flex; flex-direction: column; align-items: center; padding-top: 16px; padding-bottom: 64px; }
+  .v-col-label {
+    font-family: var(--sans); font-size: 11px; color: var(--muted);
+    font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    writing-mode: vertical-rl; transform: rotate(180deg);
+    white-space: nowrap; margin-bottom: 10px; flex-shrink: 0;
+  }
+  .v-snap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: space-between; position: relative; width: 100%; cursor: pointer; }
+  .v-track { position: absolute; left: 50%; transform: translateX(-50%); top: 9px; bottom: 9px; width: 2px; background: linear-gradient(to bottom, var(--accent3), var(--accent)); border-radius: 2px; pointer-events: none; }
+  .v-stop { display: flex; flex-direction: row; align-items: center; gap: 6px; position: relative; z-index: 2; width: 100%; justify-content: center; }
+  .v-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--border); background: var(--surface2); transition: all .2s; cursor: pointer; flex-shrink: 0; }
+  .v-dot.active { background: #fff; border-color: var(--accent); box-shadow: 0 0 10px var(--accent), 0 0 22px var(--accent3); width: 14px; height: 14px; }
+  .v-lbl { font-family: var(--sans); font-size: 13px; color: var(--muted); white-space: nowrap; transition: color .2s; min-width: 36px; font-weight: 600; }
+  .v-lbl.active { color: var(--accent); font-size: 14px; font-weight: 700; }
+
+  /* ── Center col ── */
+  .center-col { display: flex; flex-direction: column; min-width: 0; }
+
+  .chart-card { flex: 1; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
+
+  .canvas-wrap { flex: 1; position: relative; padding: 14px 14px 6px 6px; min-height: 220px; }
+
+  /* ── Tooltip ── */
+  #tooltip { position: absolute; background: rgba(8,12,20,0.97); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; font-family: var(--sans); font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 20; box-shadow: 0 0 24px rgba(0,229,255,0.12); min-width: 220px; }
+  #tooltip.visible { opacity: 1; }
+  .tt-head { font-family: var(--sans); font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .tt-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; gap: 12px; }
+  .tt-row:last-child { margin-bottom: 0; }
+  .tt-key { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .tt-val { font-weight: 700; }
+  .tt-e-big { color: var(--accent2); font-size: 17px; }
+  .tt-rate  { color: var(--yellow); font-size: 14px; }
+  .tt-m     { color: var(--accent3); font-size: 12px; }
+
+  /* ── Info panel ── */
+  .info-col { display: flex; flex-direction: column; gap: 8px; padding-left: 14px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 11px 13px; }
+  .card-title { font-family: var(--sans); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; display: flex; align-items: center; gap: 7px; font-weight: 700; }
+  .card-title::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); flex-shrink: 0; }
+
+  /* Big number display */
+  .big-num-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .big-num { flex: 1; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; padding: 9px 8px; text-align: center; }
+  .big-num-val { font-family: var(--sans); font-size: 26px; font-weight: 700; line-height: 1; }
+  .big-num-val.red    { color: var(--accent2); }
+  .big-num-val.yellow { color: var(--yellow); }
+  .big-num-label { font-family: var(--sans); font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; margin-top: 4px; font-weight: 600; }
+
+  /* Plain-english impact */
+  .impact-box {
+    border-radius: 8px; padding: 9px 12px;
+    font-size: 13px; line-height: 1.6; color: #c8d8f0;
+    border: 1px solid var(--border); font-weight: 500;
+  }
+  .impact-box.green  { background: rgba(0,255,163,0.05);  border-color: rgba(0,255,163,0.2); }
+  .impact-box.yellow { background: rgba(255,214,0,0.05);  border-color: rgba(255,214,0,0.25); }
+  .impact-box.orange { background: rgba(255,152,0,0.06);  border-color: rgba(255,152,0,0.25); }
+  .impact-box.red    { background: rgba(255,61,110,0.07); border-color: rgba(255,61,110,0.3); }
+  .impact-box strong { color: #fff; font-weight: 700; }
+  .impact-box em     { color: var(--accent2); font-style: normal; font-family: var(--mono); font-size: 12px; }
+
+  /* Risk bar */
+  .risk-wrap { margin-top: 8px; }
+  .risk-hdr  { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .risk-tag  { font-family: var(--sans); font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; font-weight: 700; }
+  .risk-text { font-family: var(--sans); font-size: 14px; font-weight: 800; }
+  .risk-bg   { height: 7px; background: var(--surface2); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
+  .risk-fill { height: 100%; border-radius: 4px; transition: width .5s cubic-bezier(.4,0,.2,1), background .4s; min-width: 2px; }
+  .risk-scale { display: flex; justify-content: space-between; font-family: var(--sans); font-size: 10px; color: var(--muted); margin-top: 2px; font-weight: 500; }
+
+  /* Params mini row */
+  .params-row { display: flex; gap: 7px; }
+  .param { flex: 1; background: var(--surface2); border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; }
+  .param-label { font-family: var(--sans); font-size: 10px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 2px; font-weight: 600; }
+  .param-val   { font-family: var(--sans); font-size: 14px; font-weight: 700; }
+  .pv-cyan   { color: var(--accent); }
+  .pv-purple { color: var(--accent3); }
+
+  /* Formula — keep mono here only, it's math */
+  .fblock { background: var(--surface2); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; margin-bottom: 6px; }
+  .fblock:last-child { margin-bottom: 0; }
+  .fname { font-family: var(--sans); font-size: 10px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 4px; font-weight: 600; }
+  .feq   { font-family: var(--mono); font-size: 12px; color: var(--text); line-height: 1.7; }
+  .feq .v { color: var(--accent); }
+  .feq .o { color: var(--muted); }
+  .feq .g { color: var(--green);   font-weight: 700; }
+  .feq .r { color: var(--accent2); font-weight: 700; }
+  .feq .y { color: var(--yellow);  font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <div class="header-left">
+      <h1>URL Shortener <span>Collision Impact</span></h1>
+      <p>How many URLs silently point to the wrong destination?</p>
+    </div>
+  </header>
+
+  <!-- Alert banner -->
+  <div class="alert-banner">
+    <div class="alert-icon">⚠️</div>
+    <div class="alert-text">
+      <div class="alert-headline" id="alert-headline">
+        At <em id="al-n">1B</em> URLs with <em id="al-l">8</em>-char keys —
+        <em id="al-e">~1,776</em> URLs silently point to the wrong destination
+      </div>
+      <div class="alert-sub" id="alert-sub">That's 1 broken link per 563,063 URLs stored</div>
+    </div>
+    <div class="alert-rate">
+      <strong id="al-rate">1 in 563K</strong>
+      collision rate
+    </div>
+  </div>
+
+  <div class="glow-line"></div>
+
+  <div class="main">
+
+    <!-- Vertical slider -->
+    <div class="v-col">
+      <div class="v-col-label">stored URLs (N)</div>
+      <div class="v-snap" id="vSnap"><div class="v-track"></div></div>
+    </div>
+
+    <!-- Center: chart + h-slider -->
+    <div class="center-col">
+      <div class="chart-card">
+        <div class="canvas-wrap">
+          <canvas id="chart"></canvas>
+          <div id="tooltip">
+            <div class="tt-head" id="tt-head">L = 8 chars</div>
+            <div class="tt-row">
+              <span class="tt-key">Broken URLs (E)</span>
+              <span class="tt-val tt-e-big" id="tt-e">—</span>
+            </div>
+            <div class="tt-row">
+              <span class="tt-key">1 collision per</span>
+              <span class="tt-val tt-rate" id="tt-rate">—</span>
+            </div>
+            <div class="tt-row">
+              <span class="tt-key">Keyspace (M)</span>
+              <span class="tt-val tt-m" id="tt-m">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Info panel -->
+    <div class="info-col">
+
+      <!-- Main impact card -->
+      <div class="card">
+        <div class="card-title">Collision Impact</div>
+        <div class="big-num-row">
+          <div class="big-num">
+            <div class="big-num-val red" id="bn-e">—</div>
+            <div class="big-num-label">Broken URLs</div>
+          </div>
+          <div class="big-num">
+            <div class="big-num-val yellow" id="bn-rate">—</div>
+            <div class="big-num-label">1 per N URLs</div>
+          </div>
+        </div>
+        <div class="impact-box" id="impact-box">—</div>
+        <div class="risk-wrap">
+          <div class="risk-hdr">
+            <span class="risk-tag">Severity</span>
+            <span class="risk-text" id="risk-lbl">—</span>
+          </div>
+          <div class="risk-bg"><div class="risk-fill" id="risk-fill" style="width:0%"></div></div>
+          <div class="risk-scale"><span>none</span><span></span><span>moderate</span><span></span><span>critical</span></div>
+        </div>
+      </div>
+
+      <!-- Params -->
+      <div class="card">
+        <div class="card-title">Parameters</div>
+        <div class="params-row" style="margin-bottom:8px">
+          <div class="param">
+            <div class="param-label">URLs (N)</div>
+            <div class="param-val pv-cyan" id="p-n">—</div>
+          </div>
+          <div class="param">
+            <div class="param-label">Chars (L)</div>
+            <div class="param-val pv-purple" id="p-l">—</div>
+          </div>
+        </div>
+        <div class="params-row">
+          <div class="param">
+            <div class="param-label">Keyspace 2^x</div>
+            <div class="param-val pv-purple" id="p-m2">—</div>
+          </div>
+          <div class="param">
+            <div class="param-label">Keyspace 10^x</div>
+            <div class="param-val pv-purple" id="p-m10">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Formula card -->
+      <div class="card">
+        <div class="card-title">How it's calculated</div>
+        <div class="fblock">
+          <div class="fname">Keyspace (Base64)</div>
+          <div class="feq">
+            <span class="v">M</span><span class="o"> = 64<sup>L</sup> = 2<sup><span id="f-p2">—</span></sup> ≈ 10<sup><span id="f-p10">—</span></sup></span>
+          </div>
+        </div>
+        <div class="fblock">
+          <div class="fname">Expected broken URLs</div>
+          <div class="feq">
+            <span class="v">E</span><span class="o"> = N² / 2M = </span><span class="r" id="f-E">—</span>
+          </div>
+        </div>
+        <div class="fblock">
+          <div class="fname">Collision rate (1 per)</div>
+          <div class="feq">
+            <span class="v">N / E</span><span class="o"> = </span><span class="y" id="f-rate">—</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  </div><!-- end app -->
+
+<script>
+// ══════════════════════════════════════════════════════════
+//  CONFIG
+// ══════════════════════════════════════════════════════════
+const N_STOPS = [
+  { label: '1 Trillion',   short: '1T',   val: 1e12 },
+  { label: '100 Billion',  short: '100B', val: 1e11 },
+  { label: '10 Billion',   short: '10B',  val: 1e10 },
+  { label: '1 Billion',    short: '1B',   val: 1e9  },
+  { label: '100 Million',  short: '100M', val: 1e8  },
+  { label: '10 Million',   short: '10M',  val: 1e7  },
+  { label: '1 Million',    short: '1M',   val: 1e6  },
+];
+
+const L_STOPS  = [2, 4, 8, 16, 32, 64];
+const X_LABELS = L_STOPS.map(String);
+
+let activeN = 3;   // default 1B
+
+// ══════════════════════════════════════════════════════════
+//  MATH
+// ══════════════════════════════════════════════════════════
+const ks      = L      => Math.pow(64, L);
+const expColl = (N, M) => (N * N) / (2 * M);   // simplified N²/2M
+const rate    = (N, E) => E > 0 ? N / E : Infinity;
+
+function pow2exp(L)  { return 6 * L; }
+function pow10exp(L) { return (L * Math.log10(64)).toFixed(2); }
+
+function fmtNum(n) {
+  if (n === 0 || n < 0.0005) return '< 0.001';
+  if (n >= 1e12) return (n/1e12).toFixed(2).replace(/\.?0+$/,'') + ' trillion';
+  if (n >= 1e9 ) return (n/1e9 ).toFixed(2).replace(/\.?0+$/,'') + ' billion';
+  if (n >= 1e6 ) return (n/1e6 ).toFixed(2).replace(/\.?0+$/,'') + ' million';
+  if (n >= 1e3 ) return Math.round(n).toLocaleString();
+  if (n >= 1   ) return n.toFixed(2).replace(/\.?0+$/,'');
+  return n.toFixed(4).replace(/\.?0+$/,'');
+}
+
+function fmtRate(r) {
+  if (!isFinite(r) || r > 1e18) return '∞ (never)';
+  if (r >= 1e12) return '1 in ' + (r/1e12).toFixed(1) + ' trillion';
+  if (r >= 1e9 ) return '1 in ' + (r/1e9 ).toFixed(1) + ' billion';
+  if (r >= 1e6 ) return '1 in ' + (r/1e6 ).toFixed(1) + ' million';
+  if (r >= 1e3 ) return '1 in ' + Math.round(r).toLocaleString();
+  return '1 in ' + Math.round(r);
+}
+
+function fmtRateShort(r) {
+  if (!isFinite(r) || r > 1e18) return '∞';
+  if (r >= 1e12) return (r/1e12).toFixed(1) + 'T';
+  if (r >= 1e9 ) return (r/1e9 ).toFixed(1) + 'B';
+  if (r >= 1e6 ) return (r/1e6 ).toFixed(1) + 'M';
+  if (r >= 1e3 ) return Math.round(r/1000) + 'K';
+  return Math.round(r).toLocaleString();
+}
+
+// Risk is judged by collision RATE = E/N (fraction of URLs broken)
+// not by raw count — 1,776 broken out of 1B is 0.00018%, which is LOW
+function riskLevel(E, N) {
+  const rate = E / N;
+  if (rate < 1e-8)   return { color: 'var(--green)',   text: 'NEGLIGIBLE',  cls: 'green'  };
+  if (rate < 1e-6)   return { color: 'var(--green)',   text: 'VERY LOW',    cls: 'green'  };
+  if (rate < 1e-4)   return { color: 'var(--yellow)',  text: 'LOW',         cls: 'yellow' };
+  if (rate < 1e-2)   return { color: 'var(--orange)',  text: 'MODERATE',    cls: 'orange' };
+  if (rate < 0.1)    return { color: 'var(--accent2)', text: 'HIGH',        cls: 'red'    };
+  return               { color: 'var(--accent2)', text: 'CRITICAL',    cls: 'red'    };
+}
+
+function impactText(E, r, L, N, nLabel) {
+  const eStr   = fmtNum(E);
+  const rStr   = fmtRate(r);
+  const ratePct = ((E / N) * 100).toExponential(2);
+  if (E < 0.001)
+    return `<strong>✅ Safe.</strong> With ${nLabel} URLs at L=${L}, virtually no collisions expected. Well within safe operating range.`;
+  if (E / N < 1e-6)
+    return `<strong>Very low risk.</strong> ~<em>${eStr}</em> broken URLs out of ${nLabel} — that's ${ratePct}% of your URLs. Acceptable for most systems.`;
+  if (E / N < 1e-4)
+    return `<strong>Low risk.</strong> ~<em>${eStr}</em> broken URLs (${ratePct}% of ${nLabel}). ${rStr}. Monitor, but not urgent.`;
+  if (E / N < 1e-2)
+    return `<strong>⚠ Moderate.</strong> ~<em>${eStr}</em> broken URLs (${ratePct}% of ${nLabel}). ${rStr}. Users will notice — consider a longer key.`;
+  if (E / N < 0.1)
+    return `<strong>🔴 High.</strong> ~<em>${eStr}</em> broken URLs (${ratePct}% of ${nLabel}). ${rStr}. Increase key length immediately.`;
+  return `<strong>🚨 Critical.</strong> ~<em>${eStr}</em> broken URLs (${ratePct}% of ${nLabel}). System is unreliable at this scale with L=${L}.`;
+}
+
+// ══════════════════════════════════════════════════════════
+//  CHART
+// ══════════════════════════════════════════════════════════
+const ctx = document.getElementById('chart').getContext('2d');
+
+function makeEData() {
+  const N = N_STOPS[activeN].val;
+  return L_STOPS.map(L => {
+    const E = expColl(N, ks(L));
+    if (E <= 0) return null;
+    const logE = Math.log10(E);
+    return isFinite(logE) ? logE : null;
+  });
+}
+
+// Reference line at E=1 (log10=0)
+const refLinePlugin = {
+  id: 'refLine',
+  afterDraw(ch) {
+    const yS = ch.scales.yE;
+    if (!yS) return;
+    const y0 = yS.getPixelForValue(0);
+    if (y0 < yS.top || y0 > yS.bottom) return;
+    const c = ch.ctx;
+    c.save();
+    c.setLineDash([6, 4]);
+    c.strokeStyle = 'rgba(255,214,0,0.45)';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(ch.scales.x.left, y0);
+    c.lineTo(ch.scales.x.right, y0);
+    c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = 'rgba(255,214,0,0.7)';
+    c.font = "bold 11px 'Inter', Arial, sans-serif";
+    c.fillText('▶ E = 1 broken URL  (action threshold)', ch.scales.x.left + 8, y0 - 5);
+    c.restore();
+  }
+};
+Chart.register(refLinePlugin);
+
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: X_LABELS,
+    datasets: [{
+      label: 'Expected Broken URLs (log scale)',
+      data: makeEData(),
+      yAxisID: 'yE',
+      borderColor: '#ff3d6e',
+      backgroundColor: 'rgba(255,61,110,0.08)',
+      pointBackgroundColor: L_STOPS.map(() => '#ff3d6e'),
+      pointBorderColor: '#ff3d6e',
+      pointRadius: L_STOPS.map(() => 6),
+      pointHoverRadius: 10,
+      borderWidth: 3,
+      tension: 0.38,
+      fill: true,
+      spanGaps: true,
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 420, easing: 'easeInOutQuart' },
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+    scales: {
+      x: {
+        grid: { color: 'rgba(30,45,74,0.9)', lineWidth: 1 },
+        ticks: { color: '#8fa8cc', font: { family: 'Inter, Helvetica Neue, Arial, sans-serif', size: 13, weight: '700' } },
+        border: { color: '#1e2d4a' },
+        title: {
+          display: true,
+          text: 'Characters in Short URL  (L)',
+          color: '#c0d4f0',
+          font: { family: 'Inter, Helvetica Neue, Arial, sans-serif', size: 14, weight: '700' },
+          padding: { top: 8 },
+        }
+      },
+      yE: {
+        type: 'linear',
+        display: true,
+        position: 'left',
+        grid: { color: 'rgba(30,45,74,0.9)', lineWidth: 1 },
+        ticks: {
+          color: '#ff6b8a',
+          font: { family: 'Inter, Helvetica Neue, Arial, sans-serif', size: 12, weight: '700' },
+          callback: v => {
+            const E = Math.pow(10, v);
+            if (E < 0.001) return '≈ 0';
+            if (E < 1)     return E.toFixed(3);
+            return fmtNum(E);
+          },
+          maxTicksLimit: 8,
+        },
+        border: { color: '#1e2d4a' },
+        title: {
+          display: true,
+          text: 'Expected Broken URLs  (E)',
+          color: '#ff6b8a',
+          font: { family: 'Inter, Helvetica Neue, Arial, sans-serif', size: 14, weight: '700' },
+          padding: { bottom: 8 },
+        }
+      }
+    },
+    onHover(event, elements) {
+      const tip  = document.getElementById('tooltip');
+      const wrap = document.querySelector('.canvas-wrap');
+      if (elements && elements.length > 0) {
+        const idx = elements[0].index;
+        const L   = L_STOPS[idx];
+        const N   = N_STOPS[activeN].val;
+        const M   = ks(L);
+        const E   = expColl(N, M);
+        const r   = rate(N, E);
+        document.getElementById('tt-head').textContent = `L = ${L} chars  ·  N = ${N_STOPS[activeN].label}`;
+        document.getElementById('tt-e').textContent    = fmtNum(E) + ' broken URLs';
+        document.getElementById('tt-rate').textContent = fmtRate(r);
+        document.getElementById('tt-m').textContent    = `2^${pow2exp(L)} ≈ 10^${pow10exp(L)}`;
+        tip.classList.add('visible');
+        const wR = wrap.getBoundingClientRect();
+        let tx = event.native.clientX - wR.left + 16;
+        let ty = event.native.clientY - wR.top  - 30;
+        if (tx + 230 > wR.width - 8) tx -= 240;
+        if (ty < 4) ty = 4;
+        tip.style.left = tx + 'px'; tip.style.top = ty + 'px';
+        setPanel(L, N, M, E, r);
+        highlightPoints(idx);
+      } else {
+        tip.classList.remove('visible');
+        highlightPoints(null);
+        setDefault();
+      }
+    }
+  }
+});
+
+// ══════════════════════════════════════════════════════════
+//  SLIDERS — vertical only
+// ══════════════════════════════════════════════════════════
+function buildVSlider() {
+  const snap = document.getElementById('vSnap');
+  const track = snap.querySelector('.v-track');
+  snap.innerHTML = ''; snap.appendChild(track);
+  N_STOPS.forEach((s, i) => {
+    const row = document.createElement('div'); row.className = 'v-stop';
+    const dot = document.createElement('div'); dot.className = 'v-dot' + (i === activeN ? ' active' : '');
+    const lbl = document.createElement('div'); lbl.className = 'v-lbl' + (i === activeN ? ' active' : '');
+    lbl.textContent = s.short;
+    row.appendChild(dot); row.appendChild(lbl);
+    row.addEventListener('click', () => { activeN = i; rebuild(); });
+    snap.appendChild(row);
+  });
+}
+
+
+
+// ══════════════════════════════════════════════════════════
+//  PANEL
+// ══════════════════════════════════════════════════════════
+function setPanel(L, N, M, E, r) {
+  const nLabel = N_STOPS[activeN].label;
+  const rStr   = fmtRateShort(r);
+
+  // Alert banner
+  document.getElementById('al-n').textContent = nLabel;
+  document.getElementById('al-l').textContent = L;
+  document.getElementById('al-e').textContent = '~' + fmtNum(E);
+  document.getElementById('al-rate').textContent = fmtRate(r);
+  document.getElementById('alert-sub').textContent =
+    E >= 0.001
+      ? `That's ${fmtRate(r)} — ${fmtNum(E)} URLs silently broken`
+      : `Virtually zero collisions expected at this configuration`;
+
+  // Big numbers
+  document.getElementById('bn-e').textContent    = fmtNum(E);
+  document.getElementById('bn-rate').textContent = rStr;
+
+  // Impact text
+  const risk = riskLevel(E, N);
+  const box  = document.getElementById('impact-box');
+  box.innerHTML  = impactText(E, r, L, N, nLabel);
+  box.className  = 'impact-box ' + risk.cls;
+
+  // Risk bar — based on rate (E/N), log scale from 1e-10 to 1
+  const rateVal  = E / N;
+  const logRate  = rateVal > 0 ? Math.log10(rateVal) : -20;
+  const riskPct  = Math.max(0, Math.min(100, ((logRate + 10) / 10) * 100));
+  const fill = document.getElementById('risk-fill');
+  const rlbl = document.getElementById('risk-lbl');
+  fill.style.width      = riskPct.toFixed(1) + '%';
+  fill.style.background = risk.color;
+  rlbl.style.color      = risk.color;
+  rlbl.textContent      = risk.text;
+
+  // Params
+  document.getElementById('p-n').textContent   = nLabel;
+  document.getElementById('p-l').textContent   = L;
+  document.getElementById('p-m2').innerHTML    = '2<sup>' + pow2exp(L) + '</sup>';
+  document.getElementById('p-m10').innerHTML   = '10<sup>' + pow10exp(L) + '</sup>';
+
+  // Formulas
+  document.getElementById('f-p2').textContent  = pow2exp(L);
+  document.getElementById('f-p10').textContent = pow10exp(L);
+  document.getElementById('f-E').textContent   = fmtNum(E);
+  document.getElementById('f-rate').textContent = isFinite(r) ? fmtNum(r) + ' URLs per collision' : '∞';
+}
+
+function setDefault() {
+  const L = 8;
+  const N = N_STOPS[activeN].val;
+  const M = ks(L);
+  const E = expColl(N, M);
+  const r = rate(N, E);
+  setPanel(L, N, M, E, r);
+}
+
+function highlightPoints(idx) {
+  chart.data.datasets[0].pointBackgroundColor = L_STOPS.map((_, i) => i === idx ? '#fff' : '#ff3d6e');
+  chart.data.datasets[0].pointRadius = L_STOPS.map((_, i) => i === idx ? 10 : 6);
+  chart.update('none');
+}
+
+// ══════════════════════════════════════════════════════════
+//  REBUILD
+// ══════════════════════════════════════════════════════════
+function rebuild() {
+  buildVSlider();
+  chart.data.datasets[0].data = makeEData();
+  chart.update();
+  setDefault();
+  highlightPoints(null);
+}
+
+// ══════════════════════════════════════════════════════════
+//  INIT
+// ══════════════════════════════════════════════════════════
+buildVSlider();
+chart.data.datasets[0].data = makeEData();
+chart.update();
+setDefault();
+highlightPoints(null);
+</script>
+</body>
+</html>
