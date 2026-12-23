@@ -51,9 +51,12 @@ flowchart LR
 
 ## 5. Real-World Proof & Benchmarks
 
-| Reference / Context | Hard Numbers | Operational Limits / Caveats |
+| Reference / Context | Hard Numbers / Schema | Operational Limits / Caveats |
 | :--- | :--- | :--- |
-| **Discord POC** | **Write latency:** `< 1 ms` (sub-millisecond); **Read latency:** single-digit ms; **Storage:** `~1 TB/node` (can scale higher); **Scale:** horizontally scalable | Compaction and JVM GC pauses can hurt tail latency at extreme scale (why Discord later moved to ScyllaDB) |
+| **Discord POC** | **Write latency:** `< 1 ms` (sub-millisecond); **Read latency:** single-digit ms; **Storage:** `~1 TB/node` (can scale higher); **Scale:** horizontally scalable | Compaction and JVM GC pauses can hurt tail latency at extreme scale (why Discord later moved to ScyllaDB). |
+| **Slack / Chat Data Modeling (Channel Messages)** | **Table:** `messages_by_channel`<br>**Primary Key:** `((channel_id, bucket), message_id)` — `channel_id` (+ time bucket) as Partition Key; **Snowflake ID** as Clustering Key (`DESC`). | All messages for a channel live in one partition for fast range scans. Must add a time `bucket` (e.g., 10 days) to the partition key so active channels don't exceed the `~100 MB` partition limit. |
+| **Slack / Chat Data Modeling (`@mentions` Feed)** | **Table:** `mentions_by_user`<br>**Primary Key:** `((user_id, bucket), ts)` (or Snowflake `message_id`) — `user_id` as Partition Key; `ts` as Clustering Key. | **Query-driven modeling:** `@mentions` span multiple channels, so a separate table is required to avoid cross-partition scans. Write synchronously to the channel table first, then fan out asynchronously (e.g., via Kafka) to `mentions_by_user` — eventual consistency tradeoff. |
+
 
 ## 6. Core Tradeoff
 
